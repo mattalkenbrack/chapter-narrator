@@ -176,6 +176,8 @@ main{overflow:auto;padding:28px 24px 120px;scroll-behavior:smooth}
       <label class="opt"><input type="checkbox" id="optFixes"><span>Underline corrected words<small>Click any underlined word to see or change the fix</small></span></label>
       <label class="opt"><input type="checkbox" id="optGaps"><span>Announce unreadable pages<small>Says when a page couldn’t be read instead of jumping ahead silently</small></span></label>
       <div class="note" id="voiceTip" style="margin-top:8px"></div>
+      <button class="btn" id="testSpeech" style="margin-top:8px">Test speech</button>
+      <pre id="speechLog" hidden style="white-space:pre-wrap;font:11.5px/1.45 ui-monospace,Menlo,monospace;background:var(--skipbg);border-radius:8px;padding:8px;margin:8px 0 0;max-height:260px;overflow:auto"></pre>
     </section>
     <section class="note">
       <h2>Left out automatically</h2>
@@ -253,7 +255,8 @@ main{overflow:auto;padding:28px 24px 120px;scroll-behavior:smooth}
  *  Settings & small helpers
  * ------------------------------------------------------------------ */
 const PARSER_VERSION = 5;
-const APP_VERSION = '2026-12-01f';
+const APP_VERSION = '2026-12-01h';
+const IS_CHROME = /Chrome\//.test(navigator.userAgent) && !/Edg\//.test(navigator.userAgent);
 const $ = s => document.querySelector(s);
 /* Everything the app needs (PDF reader, OCR engine, English OCR data) is
    embedded at the bottom of this file, so it works offline on any computer. */
@@ -1564,8 +1567,11 @@ function populateVoices(){
     if (!/^en/i.test(v.lang) && sorted.filter(x => /^en/i.test(x.lang)).length > 3) continue;
     const o = document.createElement('option'); o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`; sel.appendChild(o);
   }
-  if (!settings.voice || !vs.some(v => v.voiceURI === settings.voice)){
-    const pick = sorted.find(v => /^en/i.test(v.lang) && /premium|enhanced|natural|neural/i.test(v.name)) || sorted.find(v => v.default && /^en/i.test(v.lang)) || sorted[0];
+  if (!settings.voice || !vs.some(v => v.voiceURI === settings.voice) || (IS_CHROME && !settings.voicePicked && /premium|enhanced|siri/i.test(settings.voice))){
+    // Chrome on Mac handles the plain built-in voices best; elsewhere the nicest voice is a good default
+    const pick = IS_CHROME
+      ? (sorted.find(v => /^en-US/i.test(v.lang) && /^Samantha$|^Alex$/.test(v.name)) || sorted.find(v => /^en/i.test(v.lang) && v.localService && !/premium|enhanced|siri/i.test(v.name)) || sorted.find(v => v.default) || sorted[0])
+      : (sorted.find(v => /^en/i.test(v.lang) && /premium|enhanced|natural|neural/i.test(v.name)) || sorted.find(v => v.default && /^en/i.test(v.lang)) || sorted[0]);
     settings.voice = pick ? pick.voiceURI : '';
   }
   sel.value = settings.voice;
@@ -1588,9 +1594,18 @@ if ('speechSynthesis' in window){
 
 // iPhones only allow speech that starts directly from a tap; speaking a blank line during the tap unlocks it
 let speechUnlocked = false;
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 function unlockSpeech(){
-  if (speechUnlocked || !('speechSynthesis' in window)) return;
-  try{ const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechUnlocked = true; }catch(e){}
+  // only iPhones/iPads need this; on Chrome for Mac a blank utterance can jam the speech engine
+  if (!IS_IOS || speechUnlocked || !('speechSynthesis' in window)) return;
+  try{ const u = new SpeechSynthesisUtterance('.'); u.volume = 0; u.rate = 2; speechSynthesis.speak(u); speechUnlocked = true; }catch(e){}
+}
+// reset the engine only when it's actually doing something (resetting an idle engine can jam Chrome)
+function quietEngine(){
+  try{
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    if (speechSynthesis.paused) speechSynthesis.resume();
+  }catch(e){}
 }
 document.addEventListener('click', unlockSpeech, true);
 document.addEventListener('touchend', unlockSpeech, true);
@@ -1605,35 +1620,37 @@ function pickFallbackVoice(bad){
   return vs.sort((a, b) => score(a) - score(b))[0] || null;
 }
 state.badVoices = new Set();
-state.goodVoices = new Set();      // voices that have spoken at least one sentence here: never treated as broken
-const AHEAD = 2;                   // sentences handed to the speech engine in advance
-function speakFrom(i){
+state.goodVoices = new Set();      // voices that have spoken here: never treated as broken
+function showJam(){
+  stop();
+  showToast('Chrome\u2019s speech has got stuck (this happens in Chrome on Mac). Quit Chrome completely with \u2318Q (closing the window isn\u2019t enough), reopen it, and press Play. If that doesn\u2019t help, restart the Mac.', true);
+}
+// Speak one paragraph at a time. (Handing Chrome the next piece while it's still talking can jam its speech on Mac.)
+function speakFrom(i, forceReset){
   if (!state.sentences.length) return;
   unlockSpeech();
   i = Math.max(0, Math.min(i, state.sentences.length - 1));
+  // the engine says it's busy before this page has said anything: it's stuck from earlier
+  if (!state.spokeHere && !forceReset && speechSynthesis.speaking && !state.playing){ try{ speechSynthesis.cancel(); }catch(e){} if (speechSynthesis.speaking){ showJam(); return; } }
   const tok = ++state.token;
-  speechSynthesis.cancel();
-  if (speechSynthesis.paused) speechSynthesis.resume();     // a stuck "paused" engine never speaks again until resumed
+  if (forceReset){ try{ speechSynthesis.cancel(); speechSynthesis.resume(); }catch(e){} } else quietEngine();
   state.playing = true; state.cur = i; updatePlayer(); highlight();
   const voice = currentVoice(), vkey = voice ? voice.voiceURI : 'default';
-  let next = i, done = i - 1, silentEnds = 0, lastProgress = Date.now(), kicks = 0, inflight = 0;
-  const pieces = [];                                        // lengths of the pieces the engine is working through, oldest first
-  state.queue = [];                                         // keep references: Chrome drops events for forgotten utterances
-
-  const voiceFailed = why => {
+  let silentEnds = 0;
+  const voiceFailed = (k, why) => {
     if (tok !== state.token) return;
     if (voice) state.badVoices.add(voice.voiceURI);
     const alt = pickFallbackVoice(voice);
     if (!alt || state.badVoices.size > 3){ stop(); showToast(`The voice ${why}. Choose a different voice in the Voice menu at the bottom, then press Play.`, true); return; }
     settings.voice = alt.voiceURI; saveSettings(); $('#voice').value = alt.voiceURI;
     showToast(`${voice ? voice.name : 'That voice'} ${why} in this browser, so it switched to ${alt.name}. You can change it in the Voice menu.`);
-    speakFrom(Math.max(i, done + 1));
+    speakFrom(k, true);
   };
-  const finished = () => { clearInterval(state.watch); state.playing = false; state.cur = state.sentences.length - 1; updatePlayer(); };
-  // hand the engine a whole paragraph at once (fewer breaks between sentences); returns the next sentence index
-  const enqueue = k => {
+  const finished = () => { clearTimeout(state.pieceTimer); state.playing = false; state.cur = state.sentences.length - 1; updatePlayer(); };
+  const speakPiece = (k, retry) => {
+    if (tok !== state.token) return;
     const S0 = state.sentences[k];
-    const limit = voice && !voice.localService ? 180 : 700;   // online voices cut off long pieces, so keep theirs short
+    const limit = voice && !voice.localService ? 180 : 700;   // online voices cut off long pieces
     let j = k, text = S0.speech; const offs = [0];
     while (S0.el.tagName === 'SPAN' && j + 1 < state.sentences.length){
       const n = state.sentences[j + 1];
@@ -1643,62 +1660,82 @@ function speakFrom(i){
     const u = new SpeechSynthesisUtterance(text);
     if (voice){ u.voice = voice; u.lang = voice.lang; }
     u.rate = settings.rate;
-    let started = false, settled = false;
-    const settle = () => { if (settled) return false; settled = true; inflight--; const at = pieces.indexOf(piece); if (at >= 0) pieces.splice(at, 1); return true; };
-    const piece = { len: text.length }; pieces.push(piece);
+    let started = false, over = false;
+    const next = () => { over = true; clearTimeout(state.pieceTimer); if (j >= state.sentences.length - 1) return finished(); Promise.resolve().then(() => speakPiece(j + 1)); };
     u.onstart = () => {
       if (tok !== state.token) return;
-      started = true; state.goodVoices.add(vkey); silentEnds = 0; lastProgress = Date.now();
+      started = true; state.spokeHere = true; state.goodVoices.add(vkey); silentEnds = 0;
       state.cur = k; highlight(); savePos();
+      // once it's talking, allow plenty of time for the paragraph before calling it stuck
+      clearTimeout(state.pieceTimer);
+      state.pieceTimer = setTimeout(() => { if (tok === state.token && !over) (retry ? showJam() : speakFrom(k, true)); }, 15000 + text.length * 120 / settings.rate);
     };
-    u.onboundary = e => {                                     // move the highlight to the sentence being spoken
+    u.onboundary = e => {
       if (tok !== state.token || typeof e.charIndex !== 'number') return;
-      lastProgress = Date.now();
       let m = 0; while (m + 1 < offs.length && e.charIndex >= offs[m + 1]) m++;
       if (k + m !== state.cur){ state.cur = k + m; highlight(); savePos(); }
     };
     u.onend = () => {
-      if (tok !== state.token || !settle()) return;
-      lastProgress = Date.now(); done = Math.max(done, j);
-      if (!started && text.length > 25 && !state.goodVoices.has(vkey) && ++silentEnds >= 2) return voiceFailed('made no sound');
-      if (j >= state.sentences.length - 1) return finished();
-      fill();                                               // chained from the engine's own events, so background tabs keep going
+      if (tok !== state.token || over) return;
+      if (!started && text.length > 25 && !state.goodVoices.has(vkey) && ++silentEnds >= 2){ over = true; return voiceFailed(k, 'made no sound'); }
+      next();
     };
     u.onerror = e => {
-      if (tok !== state.token || e.error === 'interrupted' || e.error === 'canceled') return;
+      if (tok !== state.token || over || e.error === 'interrupted' || e.error === 'canceled') return;
       if (e.error === 'not-allowed'){ stop(); showToast('The browser wants a click on the page before it will speak. Press Play again.', true); return; }
-      if (!settle()) return;
-      if (!state.goodVoices.has(vkey)) return voiceFailed(`couldn\u2019t speak (${e.error})`);
-      done = Math.max(done, j); lastProgress = Date.now();  // a working voice that trips on one piece: skip it
-      if (j >= state.sentences.length - 1) return finished();
-      fill();
+      if (!state.goodVoices.has(vkey)){ over = true; return voiceFailed(k, `couldn\u2019t speak (${e.error})`); }
+      next();                                               // a working voice that trips on one piece: skip it
     };
-    state.queue.push(u); if (state.queue.length > 8) state.queue.shift();
-    inflight++;
+    state.utter = u;
+    clearTimeout(state.pieceTimer);
+    // if it hasn't started after 10 s: a busy-but-silent engine is stuck; otherwise the voice may be the problem
+    state.pieceTimer = setTimeout(() => {
+      if (tok !== state.token || started || over) return;
+      if (speechSynthesis.speaking && state.goodVoices.has(vkey) && !retry) return speakFrom(k, true);
+      if (speechSynthesis.speaking) return showJam();
+      if (!state.goodVoices.has(vkey)) return voiceFailed(k, 'didn\u2019t start');
+      retry ? showJam() : speakFrom(k, true);
+    }, 10000);
     speechSynthesis.speak(u);
-    return j + 1;
   };
-  const fill = () => { while (tok === state.token && next < state.sentences.length && inflight < AHEAD) next = enqueue(next); };
-
-  // safety net: if nothing has happened for a long time, nudge the engine instead of giving up
-  clearInterval(state.watch);
-  state.watch = setInterval(() => {
-    if (tok !== state.token){ return; }
-    const allowed = 6000 + (pieces[0] ? pieces[0].len : 200) * 80 / settings.rate;   // time the current piece could reasonably take
-    if (Date.now() - lastProgress < allowed || speechSynthesis.speaking && !speechSynthesis.paused) return;
-    if (!state.goodVoices.has(vkey)) return voiceFailed('didn\u2019t start');
-    if (++kicks > 3){ stop(); showToast('The speech engine stopped responding. Press Play to carry on from here.', true); return; }
-    speakFrom(done + 1);                                    // restart from the sentence it got stuck on
-  }, 1500);
-
-  setTimeout(() => { if (tok === state.token) fill(); }, 60);
+  setTimeout(() => speakPiece(i, forceReset), 60);
 }
+
+// Test speech: says a short phrase and lists exactly what the speech engine does
+$('#testSpeech').onclick = () => {
+  stop();
+  const log = $('#speechLog'); log.hidden = false; log.textContent = '';
+  const t0 = Date.now(), line = m => { log.textContent += `${((Date.now() - t0) / 1000).toFixed(1)}s  ${m}\n`; };
+  const vs = voices(), v = currentVoice();
+  line(`App ${APP_VERSION} \u00b7 ${navigator.userAgent.match(/(Chrome|Edg|Firefox|Version)\/[\d.]+/g)?.join(' ') || navigator.userAgent.slice(0, 60)}`);
+  line(`Voices available: ${vs.length}; chosen: ${v ? v.name + (v.localService ? ' (on this computer)' : ' (online)') : 'browser default'}`);
+  line(`Engine before: speaking=${speechSynthesis.speaking} pending=${speechSynthesis.pending} paused=${speechSynthesis.paused}`);
+  const tryVoice = (voice, label, then) => {
+    const u = new SpeechSynthesisUtterance('This is a test of Chapter Narrator.');
+    if (voice){ u.voice = voice; u.lang = voice.lang; }
+    u.rate = settings.rate;
+    let ok = false;
+    u.onstart = () => { ok = true; line(`${label}: started`); };
+    u.onend = () => { line(`${label}: finished${ok ? '' : ' WITHOUT starting (no sound)'}`); then && setTimeout(then, 300); then = null; };
+    u.onerror = e => { line(`${label}: error \u201c${e.error}\u201d`); then && setTimeout(then, 300); then = null; };
+    state.testU = u;
+    speechSynthesis.speak(u);
+    line(`${label}: asked to speak`);
+    setTimeout(() => { if (!ok && then){ line(`${label}: nothing after 6 s (speaking=${speechSynthesis.speaking} pending=${speechSynthesis.pending} paused=${speechSynthesis.paused})`); const t2 = then; then = null; t2(); } }, 6000);
+  };
+  const fallback = pickFallbackVoice(v);
+  tryVoice(v, v ? v.name : 'Default voice', () => {
+    if (!fallback) return line('Done.');
+    tryVoice(fallback, fallback.name, () => line('Done. If one voice worked, choose it in the Voice menu.'));
+  });
+};
+
 // Chrome's online (Google) voices go silent after ~15 s unless nudged now and then
 setInterval(() => {
   const v = currentVoice();
   if (state.playing && speechSynthesis.speaking && !speechSynthesis.paused && v && !v.localService){ speechSynthesis.pause(); speechSynthesis.resume(); }
 }, 10000);
-function stop(){ clearInterval(state.watch); state.token++; state.playing = false; try{ speechSynthesis.cancel(); }catch(e){} updatePlayer(); }
+function stop(){ clearInterval(state.watch); clearTimeout(state.pieceTimer); state.token++; state.playing = false; quietEngine(); updatePlayer(); }
 function togglePlay(){
   if (state.playing) return stop();
   if (!state.sentences.length && state.chapters.length){
@@ -1747,7 +1784,7 @@ $('#next').onclick = () => step(1);
 $('#rate').value = settings.rate; $('#rateVal').textContent = (+settings.rate).toFixed(1) + '×';
 $('#rate').oninput = e => { settings.rate = +e.target.value; $('#rateVal').textContent = settings.rate.toFixed(1) + '×'; saveSettings(); };
 $('#rate').onchange = () => { renderChapterList(); if (state.playing) speakFrom(state.cur); updatePlayer(); };
-$('#voice').onchange = e => { settings.voice = e.target.value; saveSettings(); if (state.playing) speakFrom(state.cur); };
+$('#voice').onchange = e => { settings.voice = e.target.value; settings.voicePicked = true; saveSettings(); if (state.playing) speakFrom(state.cur); };
 const bindOpt = (id, key, rerender) => { const el = $(id); el.checked = settings[key]; el.onchange = () => { settings[key] = el.checked; saveSettings(); if (rerender){ const was = state.playing, cur = state.cur; stop(); renderReader(); state.cur = Math.min(cur, state.sentences.length - 1); highlight(); if (was) speakFrom(state.cur); } }; };
 bindOpt('#optHeadings', 'headings', true);
 bindOpt('#optRefs', 'skipRefs', true);
