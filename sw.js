@@ -1,6 +1,6 @@
 // Keeps Chapter Narrator on this device so it works without internet.
 // The version changes whenever the app changes, which makes phones pick up the new copy.
-const CACHE = 'chapter-narrator-6cac7d559b';
+const CACHE = 'chapter-narrator-742cc0d053';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 self.addEventListener('install', e => {
   // fetch fresh copies from the website (not the browser's short-term cache), or an update could save the old page
