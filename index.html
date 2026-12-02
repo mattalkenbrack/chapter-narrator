@@ -152,6 +152,7 @@ main{overflow:auto;padding:28px 24px 120px;scroll-behavior:smooth}
   <div class="brand">Chapter Narrator</div>
   <div class="bookname" id="bookName">No book loaded</div>
   <button class="btn" id="proofBtn" hidden title="Check the text for scan errors and things the voice may stumble on">Proofread <span class="badge" id="proofCount">…</span></button>
+  <button class="btn" id="pasteBtn" title="Read text copied from a web page or another tab">Paste text</button>
   <label class="btn">Open PDF…<input type="file" id="file" class="vh" accept="application/pdf,.pdf"></label>
 </header>
 
@@ -193,6 +194,7 @@ main{overflow:auto;padding:28px 24px 120px;scroll-behavior:smooth}
       <div class="drop" id="drop">
         <label class="btn primary">Choose PDF…<input type="file" id="file2" class="vh" accept="application/pdf,.pdf"></label>
         <div class="note" style="margin-top:10px">or drop it here. Works offline; nothing is uploaded.</div>
+        <div class="note" style="margin-top:6px">Book open in a browser tab? <a href="#" id="pasteBtn2">Paste its text</a>, or send it with the Chrome extension.</div>
         <div class="note" id="diag" style="margin-top:8px;font-weight:600">If you can read this, the app isn’t running. On iPhone, a file opened from Messages, Mail or Files is only a preview: open the online link in Safari instead.</div>
         <div id="progWrap" hidden>
           <div class="bar"><div id="progBar"></div></div>
@@ -218,6 +220,18 @@ main{overflow:auto;padding:28px 24px 120px;scroll-behavior:smooth}
   <div class="dbody" id="dBody"></div>
 </div>
 <div class="pop" id="pop" hidden></div>
+<div class="drawer" id="pasteBox" role="dialog" aria-label="Paste text">
+  <div class="dhead" style="padding-bottom:12px">
+    <div class="row"><h2>Read text from a web page</h2><button class="mini" id="pasteClose" style="margin-left:auto">Close</button></div>
+  </div>
+  <div class="dbody">
+    <p class="sum">In the tab with the book or article, press <b>Ctrl+A</b> (Mac: <b>Cmd+A</b>) to select everything, or select just the part you want, then <b>Ctrl+C</b> / <b>Cmd+C</b> to copy. Paste it below. On a phone: tap and hold, Select All, Copy.</p>
+    <p class="sum">Menus, page numbers and repeated headers are left out automatically, and “Chapter 1”, “Chapter 2”… become chapters you can pick.</p>
+    <div class="row" style="margin-bottom:8px"><input type="text" id="pasteTitle" placeholder="Title (optional)"></div>
+    <textarea id="pasteText" placeholder="Paste the text here" style="width:100%;min-height:45vh;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:15px/1.5 inherit;resize:vertical"></textarea>
+    <div class="row" style="margin-top:10px"><button class="mini ok" id="pasteGo">Read it</button><span class="sum" id="pasteMsg" style="margin:0;color:#c0392b"></span></div>
+  </div>
+</div>
 
 <footer class="player">
   <div class="ctrl">
@@ -1252,7 +1266,7 @@ function renderChapterList(){
     const t = document.createElement('span'); t.className = 't';
     t.textContent = (c.num ? c.num + '. ' : '') + c.title;
     const firstHead = state.chapters.mode === 'pages' ? (c.blocks.find(b => b.t === 'heading') || {}).text : null;
-    const m = document.createElement('span'); m.className = 'm'; m.textContent = (firstHead ? titleCase(firstHead).slice(0, 50) + ' · ' : '') + (state.chapters.mode === 'pages' ? '' : `pp. ${c.page}–${c.lastPage} · `) + `~${fmtMin(c.words)}`;
+    const m = document.createElement('span'); m.className = 'm'; m.textContent = (firstHead ? titleCase(firstHead).slice(0, 50) + ' · ' : '') + (state.chapters.mode === 'pages' || c.page == null ? '' : `pp. ${c.page}–${c.lastPage} · `) + `~${fmtMin(c.words)}`;
     t.appendChild(m); row.append(cb, t); box.appendChild(row);
   }
   $('#selBtns').hidden = !state.chapters.length;
@@ -1351,7 +1365,7 @@ function rerenderKeep(){
   if (state.sentences.length) highlight();
   if (was) speakFrom(state.cur);
 }
-function sectionWord(){ return state.chapters.mode === 'chapters' ? 'chapter' : 'section'; }
+function sectionWord(){ return state.chapters.mode === 'chapters' || (state.chapters.mode === 'text' && state.chapters.some(c => c.num)) ? 'chapter' : 'section'; }
 
 $('#reader').addEventListener('click', e => {
   const w = e.target.closest('.fx,.flag');
@@ -1712,17 +1726,21 @@ async function loadBook(name, key, getData){
 }
 
 function openParsed(name, key, pages, outline){
-  state.bookKey = key; state.bookName = name;
-  state.chapters = buildSections(pages, outline || []);
   window.__narrator = { state, pages, PROOF };
+  showBook(name, key, buildSections(pages, outline || []));
+}
+function showBook(name, key, chapters){
+  state.bookKey = key; state.bookName = name; state.loading = false;
+  state.chapters = chapters;
   const n = state.chapters.length, how = {
+    text: state.chapters.some(c => c.num) ? (n === 1 ? 'text from a web page, 1 chapter' : `text from a web page, ${n} chapters`) : n > 1 ? `text from a web page, in ${n} parts` : 'text from a web page',
     chapters: n === 1 ? '1 chapter found' : `${n} chapters found`,
     bookmarks: `no chapter headings, so it\u2019s divided by the PDF\u2019s bookmarks (${n})`,
     sections: `${n} sections found`,
     pages: n > 1 ? `no chapters found, so it\u2019s divided into ${n} page ranges` : 'short document'
   }[state.chapters.mode];
   $('#bookName').textContent = name + ' \u2014 ' + how;
-  $('#chapHead').textContent = state.chapters.mode === 'chapters' ? 'Chapters' : 'Sections';
+  $('#chapHead').textContent = state.chapters.mode === 'chapters' || state.chapters.some(c => c.num) ? 'Chapters' : 'Sections';
   PROOF.issues = []; PROOF.re = null; PROOF.ready = false;
   $('#proofBtn').hidden = false;
   $('#progWrap').hidden = true;
@@ -1782,6 +1800,203 @@ const drop = $('#drop');
 ['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
 document.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f && /pdf$/i.test(f.name)) onFile(f); });
 
+/* ------------------------------------------------------------------ *
+ *  Text from a web page (pasted, or sent by the Chrome extension)
+ * ------------------------------------------------------------------ */
+const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
+function looksLikeHeading(l, next){
+  if (!l || l.length > 80 || /[.,;:!?]$/.test(l) || /^[a-z(]/.test(l)) return false;
+  if (!/[A-Za-z]{2}/.test(l) || l.split(/\s+/).length > 12) return false;
+  if (/^chapter\b/i.test(l)) return true;
+  if (!next) return false;
+  const words = l.split(/\s+/).filter(w => /[A-Za-z]/.test(w));
+  const caps = words.filter(w => /^[A-Z0-9"“'‘(]/.test(w) || /^(a|an|and|as|at|by|for|in|of|on|or|the|to|with|from)$/.test(w)).length;
+  return capsRatio(l) > 0.8 || caps === words.length;
+}
+function textToChapters(raw, title){
+  const rawLines = raw.replace(/\r\n?/g, '\n').replace(/[\u00a0\u2009\u202f]/g, ' ').split('\n');
+  let lines = rawLines.map(l => l.replace(/[ \t]+/g, ' ').trim());
+  // website menus and footers: short lines of links ("Home   Library   Sign in", "Previous · Next", "© 2026 …")
+  const NAV = /^(skip to|home|menu|search|sign in|sign up|log in|log out|my account|previous|next|prev\b|back to|table of contents|contents|share|print|subscribe|download|follow us|privacy|terms|cookie|advertisement|related|read more|comments?)\b/i;
+  const isNav = (rawL, l) => l.split(/\s+/).length <= 10 && !/[.!?]["”’]?$/.test(l) && !/^chapter\b/i.test(l) &&
+    (/\S(\s{3,}|\t)\S/.test(rawL) || /\s[·|•»›]\s/.test(l) || NAV.test(l) || /^©|\bcopyright\b|all rights reserved/i.test(l));
+  // short lines that repeat many times are running headers, footers or site menus
+  const count = new Map();
+  for (const l of lines) if (l) { const k = lineKey(l); count.set(k, (count.get(k) || 0) + 1); }
+  const items = [];   // [kind, text]: kind = 'line' | 'blank' | 'skip:<reason>'
+  for (let li = 0; li < lines.length; li++){
+    const l = lines[li];
+    if (!l){ items.push(['blank']); continue; }
+    if (isNav(rawLines[li], l)){ items.push(['skip:Menu / footer', l]); continue; }
+    if (/^\d{1,3}$/.test(l)){
+      let nl = null; for (let j = li + 1; j < lines.length && j < li + 4; j++) if (lines[j]){ nl = lines[j]; break; }
+      if (nl && looksLikeHeading(nl, 'x') && (count.get(lineKey(nl)) || 0) < 3 && capsRatio(nl) > 0.6 && !/^chapter\b/i.test(nl)){ items.push(['chapnum', l]); continue; }
+    }
+    if (/^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(l)){
+      items.push(['skip:Page number', l]);
+      // footnotes sit just above the page number: a numbered note with citation details ("(Chicago: Moody, 1964)", "Ibid.")
+      let from = -1;
+      for (let j = items.length - 2, n = 0; j >= 0 && n < 10; j--, n++){
+        if (items[j][0] !== 'line') { if (items[j][0] === 'skip:Page number') break; continue; }
+        if (/^\d{1,3}\.\s+\S/.test(items[j][1])) from = j;
+      }
+      if (from >= 0){
+        const block = items.slice(from, -1).filter(x => x[0] === 'line').map(x => x[1]).join(' ');
+        if (/\([^)]*\d{4}\)|\bIbid\b|\bibid\b|\bpp?\.\s?\d|\d{4}\),|\bed\.|\btrans\./.test(block))
+          for (let j = from; j < items.length - 1; j++) if (items[j][0] === 'line') items[j] = ['skip:Footnote', items[j][1]];
+      }
+      continue;
+    }
+    const k = lineKey(l), reps = count.get(k) || 0;
+    const repeated = reps >= 3 && k.replace(/[^a-z]/g, '').length >= 4 && !/^chapter\b/i.test(l) &&
+      (l.length >= 25 || !/[.!?]["”’]?$/.test(l));          // a whole sentence repeated 3+ times is a watermark, not text
+    if (repeated){ items.push(['skip:Repeated header / footer', l]); continue; }
+    items.push(['line', l]);
+  }
+  buildVocab([{ lines: items.filter(i => i[0] === 'line').map(i => ({ items: [[i[1], 0, 0, 10]] })) }]);
+
+  const chapters = [];
+  let ch = null, para = null, ending = false, opening = [], chapNum = null, dropCap = '';
+  const start = (num, t) => { ch = { id: chapters.length, num, title: t, page: null, lastPage: null, blocks: [], rejoined: 0, gaps: [] }; chapters.push(ch); para = null; ending = false; };
+  const ensure = () => { if (!ch){ start(null, title || 'Text'); ch.front = true; } };
+  for (let i = 0; i < items.length; i++){
+    const [kind, l] = items[i];
+    if (kind === 'blank'){ para = null; continue; }
+    if (kind === 'chapnum'){ chapNum = l; continue; }
+    // a big decorative first letter on its own line ("T" + "HE CROSS HAD…")
+    if (/^[A-Z]$/.test(l) && l !== 'A' && l !== 'I'){ let nl = null; for (let j = i + 1; j < items.length && j < i + 3; j++) if (items[j][0] === 'line'){ nl = items[j][1]; break; } if (nl && /^[A-Z]/.test(nl)){ dropCap = l; continue; } }
+    if (chapNum){
+      const num = chapNum; chapNum = null;
+      if (looksLikeHeading(l, 'x')){ start(num, titleCase(l)); continue; }
+    }
+    // a chapter's small-caps opening word that also happens to be in the running header still belongs to the sentence
+    if (kind === 'skip:Repeated header / footer' && opening.length && capsRatio(l) > 0.8 && l.split(/\s+/).length <= 4){ opening.push(l); continue; }
+    if (kind.startsWith('skip:')){ ensure(); ch.blocks.push({ t: 'skip', text: l, reason: kind.slice(5) }); continue; }
+    let nextLine = null; for (let j = i + 1; j < items.length && j < i + 4; j++) if (items[j][0] === 'line'){ nextLine = items[j][1]; break; }
+    const prevEnded = !para || /[.!?:"”’)\]]$/.test(para.text);
+    // the first words of a chapter are often in small capitals and get split into short CAPS lines
+    if (ch && ch.num && !ch.blocks.some(b => b.t === 'para') && capsRatio(l) > 0.8 && l.split(/\s+/).length <= 4 && items[i + 1] && (items[i + 1][0] === 'line' || items[i + 1][0] === 'skip:Repeated header / footer') && !/^chapter\b/i.test(l)){ opening.push(l); continue; }
+    if (opening.length && looksLikeHeading(l, nextLine) && !/[a-z]/.test(l.slice(1))){ opening.push(l); continue; }
+    if (prevEnded && !opening.length && looksLikeHeading(l, nextLine)){
+      const m = l.match(/^chapter\s+(\d{1,3}|[ivxlc]{1,7}|[a-z]+)\b[\s.:—–-]*(.*)$/i);
+      const num = m && (/^\d+$/.test(m[1]) ? m[1] : NUM_WORDS[m[1].toLowerCase()] ? String(NUM_WORDS[m[1].toLowerCase()]) : /^[ivxlc]+$/i.test(m[1]) ? String(romanToInt(m[1].toUpperCase())) : null);
+      if (num){
+        let t = m[2].trim();
+        const nextIdx = from => { for (let j = from + 1; j < items.length; j++){ if (items[j][0] === 'line') return j; if (items[j][0] === 'blank' && t) return -1; } return -1; };
+        let j = nextIdx(i);
+        if (!t && j >= 0 && looksLikeHeading(items[j][1], 'x')){ t = items[j][1]; i = j; j = nextIdx(i); }
+        // keep adding lines while the title is clearly unfinished ("… OF", "… AND")
+        while (t && j >= 0 && /\b(of|and|the|in|to|for|a|an|on|from|with)$/i.test(t) && looksLikeHeading(items[j][1], 'x') && (t + ' ' + items[j][1]).length < 90){ t += ' ' + items[j][1]; i = j; j = nextIdx(i); }
+        start(num, t ? titleCase(t) : 'Chapter ' + num);
+        continue;
+      }
+      ensure();
+      if (END_MATTER.test(l)) ending = true;
+      if (ending){ ch.blocks.push({ t: 'skip', text: l, reason: 'Further reading' }); para = null; continue; }
+      ch.blocks.push({ t: 'heading', text: l }); para = null; continue;
+    }
+    ensure();
+    if (ending){ ch.blocks.push({ t: 'skip', text: l, reason: 'Further reading' }); continue; }
+    let t = fixCaps(stripNoteMarkers(cleanSpacing((dropCap ? dropCap : '') + (opening.length ? opening.join(' ') + ' ' + l : l)), []));
+    t = t.replace(/^([B-HJ-Z]) ([A-Z]{2,}|[A-Z][a-z]+)\b/, (m, a, b) => a + b.toLowerCase());   // "T HE CROSS" -> "THE cross"
+    opening = []; dropCap = '';
+    // join wrapped lines of one paragraph; a short previous line (a menu item, a caption) isn't part of this one
+    if (para && ((!prevEnded && para.lastLen >= 35) || /^[a-z]/.test(t))){
+      if (/[A-Za-z]-$/.test(para.text) && /^[a-z]/.test(t)) para.text = para.text.slice(0, -1) + t;
+      else para.text += ' ' + t;
+    } else {
+      para = { t: 'para', text: t }; ch.blocks.push(para);
+    }
+    para.lastLen = l.length;
+  }
+  for (const c of chapters) c.words = c.blocks.filter(b => b.t === 'para').reduce((s, b) => s + b.text.split(/\s+/).length, 0);
+  let out = chapters.filter(c => c.words > 20);
+  // no chapters in a long text: split it into parts at headings, about every 3,000 words
+  if (!out.some(c => c.num) && out.length === 1 && out[0].words > 6000){
+    const whole = out[0], parts = []; let cur = null, n = 0;
+    for (const b of whole.blocks){
+      if (!cur || (b.t === 'heading' && n > 3000)){ cur = { id: parts.length, num: null, title: `${whole.title} — part ${parts.length + 1}`, page: null, lastPage: null, blocks: [], rejoined: 0, gaps: [] }; parts.push(cur); n = 0; }
+      cur.blocks.push(b); if (b.t === 'para') n += b.text.split(/\s+/).length;
+    }
+    for (const c of parts) c.words = c.blocks.filter(b => b.t === 'para').reduce((s, b) => s + b.text.split(/\s+/).length, 0);
+    out = parts;
+  }
+  out.forEach((c, i) => c.id = i);
+  out.mode = 'text';
+  return out;
+}
+
+function openText(name, text, fromCache){
+  stop(); closeDrawer();
+  const key = 'text|' + name + '|' + text.length + '|' + text.slice(0, 200).replace(/\s+/g, ' ');
+  const chapters = textToChapters(text, name);
+  if (!chapters.length){ showError('That text is too short to read aloud. Copy the whole page (Ctrl/Cmd+A, then Ctrl/Cmd+C) and paste again.'); return; }
+  if (!fromCache) cachePut('book', { key, v: PARSER_VERSION, name, text });
+  showBook(name, key, chapters);
+}
+
+/* the Paste text panel */
+function openPaste(){ $('#pasteBox').classList.add('open'); $('#scrim').hidden = false; setTimeout(() => $('#pasteText').focus(), 50); }
+function closePaste(){ $('#pasteBox').classList.remove('open'); if (!$('#drawer').classList.contains('open')) $('#scrim').hidden = true; }
+$('#pasteBtn').onclick = openPaste;
+$('#pasteBtn2').onclick = e => { e.preventDefault(); openPaste(); };
+$('#pasteClose').onclick = closePaste;
+$('#pasteGo').onclick = () => {
+  const text = $('#pasteText').value;
+  if (text.trim().length < 50){ $('#pasteMsg').textContent = 'Paste the text first (at least a paragraph).'; return; }
+  const name = $('#pasteTitle').value.trim() || (text.trim().split('\n')[0] || 'Pasted text').slice(0, 60);
+  closePaste(); $('#pasteText').value = ''; $('#pasteMsg').textContent = '';
+  openText(name, text);
+};
+$('#scrim').addEventListener('click', closePaste);
+
+/* hand-off from the "Send to Chapter Narrator" Chrome extension (via its helper on this page) */
+const incoming = { pdf: null };
+window.addEventListener('message', async e => {
+  const d = e.data;
+  if (e.source !== window || !d || typeof d.type !== 'string' || !d.type.startsWith('chapter-narrator:') || d.type === 'chapter-narrator:app-ready') return;
+  incoming.got = true;
+  if (location.hash.startsWith('#from-tab')) try{ history.replaceState(null, '', location.pathname + location.search); }catch(err){}
+  try{
+    if (d.type === 'chapter-narrator:text') openText(d.title || 'Web page', d.text);
+    else if (d.type === 'chapter-narrator:status') showProgress(d.message, 0);
+    else if (d.type === 'chapter-narrator:error') showError(d.message);
+    else if (d.type === 'chapter-narrator:pdf-start'){
+      incoming.pdf = { name: d.name || 'book.pdf', size: d.size || 0, parts: [], got: 0 };
+      showProgress(`Receiving “${incoming.pdf.name}” from the other tab…`, 0);
+    } else if (d.type === 'chapter-narrator:pdf-chunk' && incoming.pdf){
+      const b = atob(d.data), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+      incoming.pdf.parts.push(u); incoming.pdf.got += u.length;
+      if (incoming.pdf.size) showProgress(`Receiving “${incoming.pdf.name}” from the other tab… ${Math.round(100 * incoming.pdf.got / incoming.pdf.size)}%`, incoming.pdf.got / incoming.pdf.size);
+    } else if (d.type === 'chapter-narrator:pdf-end' && incoming.pdf){
+      const p = incoming.pdf; incoming.pdf = null;
+      const all = new Uint8Array(p.got); let o = 0; for (const u of p.parts){ all.set(u, o); o += u.length; }
+      loadBook(p.name, 'tab|' + p.name + '|' + p.got, async () => all);
+    } else if (d.type === 'chapter-narrator:image'){
+      await readScreenshot(d.title || 'Page from the other tab', d.dataUrl);
+    }
+  }catch(err){ showError('Could not read what the other tab sent: ' + err.message); }
+});
+function showProgress(msg, frac){
+  $('#empty').hidden = false; $('#reader').hidden = true; $('#progWrap').hidden = false;
+  $('#progText').style.color = ''; $('#progText').textContent = msg; $('#progBar').style.width = Math.round(100 * (frac || 0)) + '%';
+}
+/* a book reader that shows pages as pictures: read the visible page with OCR */
+async function readScreenshot(title, dataUrl){
+  if (!(await workersAvailable())){ showError('This browser blocks the background work text recognition needs.'); return; }
+  showProgress('Reading the page picture with text recognition…', 0.2);
+  const img = new Image(); img.src = dataUrl; await img.decode();
+  const canvas = document.createElement('canvas'); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  canvas.getContext('2d').drawImage(img, 0, 0);
+  const worker = await createOcrWorker();
+  try{
+    const { data } = await worker.recognize(canvas);
+    const lines = (data.lines || []).filter(l => l.confidence > 50 && l.text.trim()).map(l => l.text.trim());
+    if (lines.join(' ').length < 80){ showError('No readable text was found in that picture of the page.'); return; }
+    openText(title, lines.join('\n'));
+  } finally { await worker.terminate(); }
+}
+
 async function init(){
   const ua = navigator.userAgent;
   const where = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : 'computer';
@@ -1794,7 +2009,14 @@ async function init(){
     return;
   }
   const cached = await cacheGet('book');
+  window.postMessage({ type: 'chapter-narrator:app-ready' }, '*');
+  if (location.hash.startsWith('#from-tab')){
+    diag('Waiting for the other tab\u2026');
+    setTimeout(() => { if (!incoming.got) diag('Nothing arrived from the other tab. Is the \u201cSend to Chapter Narrator\u201d extension installed and switched on? You can also copy the text and use \u201cPaste text\u201d.', true); }, 8000);
+    updatePlayer(); return;
+  }
   if (cached && cached.v === PARSER_VERSION && cached.pages){ openParsed(cached.name, cached.key, cached.pages, cached.outline); }
+  else if (cached && cached.v === PARSER_VERSION && cached.text){ openText(cached.name, cached.text, true); }
   updatePlayer();
 }
 </script>
