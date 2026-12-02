@@ -1618,7 +1618,15 @@ setInterval(() => {
   if (state.playing && speechSynthesis.speaking && !speechSynthesis.paused && v && !v.localService){ speechSynthesis.pause(); speechSynthesis.resume(); }
 }, 10000);
 function stop(){ state.token++; state.playing = false; try{ speechSynthesis.cancel(); }catch(e){} updatePlayer(); }
-function togglePlay(){ if (state.playing) stop(); else speakFrom(state.cur); }
+function togglePlay(){
+  if (state.playing) return stop();
+  if (!state.sentences.length && state.chapters.length){
+    // nothing ticked yet: start with the first chapter (or everything that was sent from a tab)
+    const pick = state.chapters.mode === 'text' ? state.chapters : [state.chapters.find(c => !c.front) || state.chapters[0]];
+    pick.forEach(c => state.selected.add(c.id)); renderChapterList(); selectionChanged();
+  }
+  speakFrom(state.cur);
+}
 function step(d){ const was = state.playing; const n = Math.max(0, Math.min(state.cur + d, state.sentences.length - 1)); if (was) speakFrom(n); else { state.cur = n; highlight(); savePos(); updatePlayer(); } }
 
 let lastEl = null;
@@ -1633,7 +1641,8 @@ function highlight(){
 
 function updatePlayer(){
   const has = state.sentences.length > 0;
-  $('#play').disabled = $('#prev').disabled = $('#next').disabled = !has;
+  $('#prev').disabled = $('#next').disabled = !has;
+  $('#play').disabled = !has && !state.chapters.length;
   $('#playIcon').innerHTML = state.playing ? '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
   document.querySelectorAll('.chap').forEach(r => r.classList.remove('reading'));
   if (!has){ $('#where').firstChild.textContent = state.chapters.length ? 'Nothing selected' : 'No book loaded'; $('#whereSub').textContent = state.chapters.length ? 'Tick a chapter to begin' : 'Open a PDF to begin'; $('#progLine').style.width = '0'; return; }
@@ -1747,6 +1756,8 @@ function showBook(name, key, chapters){
   const pos = store.get('pos:' + key, null);
   const sel = store.get('sel:' + key, []);
   state.selected = new Set(sel.filter(id => state.chapters.some(c => c.id === id)));
+  // something sent from a tab or pasted in, or a one-chapter book: tick it so Play works straight away
+  if (!state.selected.size && (state.chapters.mode === 'text' || state.chapters.length === 1)) state.chapters.forEach(c => state.selected.add(c.id));
   renderChapterList();
   renderReader();
   if (pos && JSON.stringify(pos.sel) === JSON.stringify([...state.selected].sort())) state.cur = Math.min(pos.cur, Math.max(0, state.sentences.length - 1));
