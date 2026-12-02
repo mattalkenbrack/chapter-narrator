@@ -1,0 +1,52 @@
+CHAPTER NARRATOR — PUT IT ONLINE ONCE, USE IT ON ANY PHONE
+==========================================================
+
+This folder is a complete website. Upload ALL the files in it (not the folder
+itself, and not this instructions file if you don't want to) to a free host.
+After that, any phone or tablet can open the address, and your computer
+doesn't need to be on.
+
+The site contains only the app. Your PDFs are never uploaded: each phone
+reads the PDF you pick on that phone.
+
+
+OPTION A — GitHub Pages (free, permanent address)
+-------------------------------------------------
+1. Make a free account at github.com (skip if you have one).
+2. Click "+" (top right) > "New repository".
+   Name it:  chapter-narrator    Set it to Public.    Click "Create repository".
+3. On the next page click "uploading an existing file".
+4. Drag every file from this folder into the browser window
+   (index.html, sw.js, manifest.webmanifest and the four icon-....png files).
+   Click "Commit changes".
+5. Go to the repository's Settings > Pages.
+   Under "Branch" choose "main" and "/ (root)", then click Save.
+6. Wait about a minute, then refresh that page. It shows your address, like:
+       https://YOUR-USERNAME.github.io/chapter-narrator/
+
+
+OPTION B — Netlify Drop (free, quickest)
+----------------------------------------
+1. Go to  app.netlify.com/drop  and sign up for a free account (needed so the
+   site doesn't disappear after an hour).
+2. Drag this whole folder onto the page.
+3. It gives you an address like  https://something.netlify.app
+   (you can rename it under Site settings).
+
+
+ON EACH PHONE OR TABLET
+-----------------------
+iPhone / iPad (Safari):  open the address > tap the Share button (square with an
+  arrow) > "Add to Home Screen" > Add.
+Android (Chrome):  open the address > tap the three-dot menu > "Install app" or
+  "Add to Home screen".
+
+Open it from the new Home Screen icon. After the first time it works with no
+internet at all. The first time you open a big scanned PDF it takes a few
+minutes to read; after that it opens instantly on that device.
+
+
+UPDATING LATER
+--------------
+If you get a new version of index.html / sw.js, upload them over the old ones.
+Phones pick up the new version the next time they open the app with internet.
